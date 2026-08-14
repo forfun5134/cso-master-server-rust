@@ -1,4 +1,4 @@
-use crate::networking::tcp_server::{TCPClient, Packet};
+use crate::networking::{PacketID, reader::PacketReader, tcp_server::TCPClient, writer::PacketWriter};
 
 pub mod networking;
 
@@ -18,7 +18,7 @@ async fn process(socket: &mut TCPSocket) {
                     break 'read_loop;
                 }
 
-                let packet = match Packet::new(socket.data()) {
+                let packet = match PacketReader::new(socket.data()) {
                     Ok(packet) => packet,
                     Err(e) => {
                         println!("Error parsing packet from client {}: {:?}", socket.id(), e);
@@ -26,7 +26,29 @@ async fn process(socket: &mut TCPSocket) {
                     }
                 };
 
+                if socket.read_sequence() != packet.sequence() {
+                    println!("Sequence mismatch for client {}: expected {}, got {}", socket.id(), socket.read_sequence(), packet.sequence());
+                }
+
                 println!("Received packet from client {}: sequence={}, size={}, signature={:?}", socket.id(), packet.sequence(), packet.length(), packet.signature());
+
+                match packet.id() {
+                    PacketID::Version => {
+                        println!("Received Version packet from client {}", socket.id());
+
+                        let mut writer = PacketWriter::new(PacketID::Version);
+                        writer.sequence = socket.write_sequence();
+                        writer.write_u8(0);
+
+                        socket.send(&writer.into_bytes()).await.unwrap_or_else(|e| {
+                            println!("Error sending packet to client {}: {:?}", socket.id(), e);
+                        });
+                    }
+
+                    _ => {
+                        println!("Received packet with ID: {:?}", packet.id());
+                    }
+                }
             }
             Err(e) => {
                 println!("Error receiving data from client {}: {:?}", socket.id(), e);
@@ -46,17 +68,23 @@ pub struct TCPSocket {
     pub data: Vec<u8>,
     pub token: tokio_util::sync::CancellationToken,
 
-    pub read_sequence: u32,
-    pub write_sequence: u32,
+    pub read_sequence: u8,
+    pub write_sequence: u8,
 }
 
 impl TCPSocket {
-    pub fn read_sequence(&mut self) -> u32 {
-        self.read_sequence
+    pub fn read_sequence(&mut self) -> u8 {
+        let seq = self.read_sequence;
+        self.read_sequence = self.read_sequence.wrapping_add(1);
+
+        seq
     }
 
-    pub fn write_sequence(&mut self) -> u32 {
-        self.write_sequence
+    pub fn write_sequence(&mut self) -> u8 {
+        let seq = self.write_sequence;
+        self.write_sequence = self.write_sequence.wrapping_add(1);
+
+        seq
     }
 }
 
