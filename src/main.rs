@@ -1,54 +1,70 @@
-use crate::networking::{PacketID, reader::PacketReader, tcp_server::TCPClient, writer::PacketWriter};
+use crate::networking::{PacketID, tcp_client::TCPClient, tcp_server::TCPServer, udp_server::UDPServer, writer::PacketWriter};
 
 pub mod networking;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let cancellation_token = tokio_util::sync::CancellationToken::new();
-    let server = networking::tcp_server::Server::<TCPSocket>::new(networking::tcp_server::AddressType::Any, 30002).await?;
+    let addr = networking::AddressType::Address("127.0.0.1");
+    let port = 30002;
 
-    server.run(cancellation_token, pin!(process)).await
+    let cancellation_token = tokio_util::sync::CancellationToken::new();
+    let tcpserver = TCPServer::new(addr, port).await?;
+    let udpserver = UDPServer::new(addr, port).await?;
+    
+    println!("Server is running on {}:{}", addr, port);
+
+    tokio::try_join!(
+        tcpserver.run(cancellation_token.clone(), pin!(process_tcp)),
+        udpserver.run(cancellation_token, pin!(process_udp)),
+    )?;
+
+    Ok(())
 }
 
-async fn process(socket: &mut TCPSocket) {
+#[allow(unused_mut)]
+async fn process_udp(mut packet: networking::udp_packet::UDPPacket) {
+    println!("Received UDP packet from {}: {:?}", packet.endpoint, packet.data);
+}
+
+async fn process_tcp(socket: &mut TCPClient) {
     'read_loop: loop {
         match socket.read().await {
-            Ok(size) => {
-                if size == 0 {
-                    break 'read_loop;
-                }
-
-                let packet = match PacketReader::new(socket.data()) {
-                    Ok(packet) => packet,
-                    Err(e) => {
-                        println!("Error parsing packet from client {}: {:?}", socket.id(), e);
-                        break 'read_loop;
-                    }
-                };
-
-                if socket.read_sequence() != packet.sequence() {
-                    println!("Sequence mismatch for client {}: expected {}, got {}", socket.id(), socket.read_sequence(), packet.sequence());
-                }
-
-                println!("Received packet from client {}: sequence={}, size={}, signature={:?}", socket.id(), packet.sequence(), packet.length(), packet.signature());
-
+            Ok(Some(packet)) => {
                 match packet.id() {
                     PacketID::Version => {
                         println!("Received Version packet from client {}", socket.id());
 
                         let mut writer = PacketWriter::new(PacketID::Version);
-                        writer.sequence = socket.write_sequence();
                         writer.write_u8(0);
 
-                        socket.send(&writer.into_bytes()).await.unwrap_or_else(|e| {
+                        socket.send(writer).await.unwrap_or_else(|e| {
                             println!("Error sending packet to client {}: {:?}", socket.id(), e);
                         });
+                    }
+
+                    PacketID::Login => {
+                        println!("Received Login packet from client {}", socket.id());
+
+                        if socket.setup_encrypt_cipher(networking::tcp_client::CipherMethod::RC4_40).is_ok() {
+
+                        }
+                    }
+
+                    PacketID::Crypt => {
+                        println!("Received Crypt packet from client {}", socket.id());
+
+                        socket.set_decrypt_enabled(true);
+                        socket.set_encrypt_enabled(true);
                     }
 
                     _ => {
                         println!("Received packet with ID: {:?}", packet.id());
                     }
                 }
+            }
+            Ok(None) => {
+                println!("Client {} disconnected", socket.id());
+                break 'read_loop;
             }
             Err(e) => {
                 println!("Error receiving data from client {}: {:?}", socket.id(), e);
@@ -57,47 +73,3 @@ async fn process(socket: &mut TCPSocket) {
         }
     }
 }
-
-const MAX_PACKET_SIZE: usize = 0x100000;
-
-pub struct TCPSocket {
-    pub id: u64,
-    pub run: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    pub socket: tokio::net::TcpStream,
-    pub buffer: Vec<u8>,
-    pub data: Vec<u8>,
-    pub token: tokio_util::sync::CancellationToken,
-
-    pub read_sequence: u8,
-    pub write_sequence: u8,
-}
-
-impl TCPSocket {
-    pub fn read_sequence(&mut self) -> u8 {
-        let seq = self.read_sequence;
-        self.read_sequence = self.read_sequence.wrapping_add(1);
-
-        seq
-    }
-
-    pub fn write_sequence(&mut self) -> u8 {
-        let seq = self.write_sequence;
-        self.write_sequence = self.write_sequence.wrapping_add(1);
-
-        seq
-    }
-}
-
-tcp_client!(TCPSocket, |socket, run, id, token| {
-    TCPSocket {
-        id,
-        run,
-        socket,
-        token,
-        buffer: vec![0u8; MAX_PACKET_SIZE],
-        data: Vec::new(),
-
-        read_sequence: 1,
-        write_sequence: 1,
-    }
-});
