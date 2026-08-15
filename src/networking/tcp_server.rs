@@ -76,7 +76,7 @@ impl TCPServer {
                     let sender = self.mpsc.0.clone();
                     let cb = cb.clone();
 
-                    println!("New client connected: ID={:?}", id);
+                    log::info!("New client connected: ID={:?}", id);
 
                     self.socket.insert(id, client.clone());
 
@@ -86,19 +86,19 @@ impl TCPServer {
                             client.id();
 
                             if let Err(e) = client.send_raw(super::TCP_HANDSHAKE.as_bytes()).await {
-                                println!("Failed to send handshake to client {}: {:?}", client.id(), e);
+                                log::info!("Failed to send handshake to client {}: {:?}", client.id(), e);
                                 return;
                             }
 
                             let result = std::panic::AssertUnwindSafe(cb(&mut client)).catch_unwind().await;
                             if let Err(e) = result {
-                                println!("Client {} panicked: {:?}", client.id(), e);
+                                log::info!("Client {} panicked: {:?}", client.id(), e);
                             }
 
                             client.id()
                         };
 
-                        println!("Client {} disconnected", id);
+                        log::info!("Client {} disconnected", id);
 
                         let _ = sender.send(id);
                     });

@@ -70,12 +70,12 @@ impl UDPServer {
                             tokio::spawn(async move {
                                 let result = std::panic::AssertUnwindSafe(cb(packet)).catch_unwind().await;
                                 if let Err(e) = result {
-                                    println!("UDP packet processing panicked for {}: {:?}", addr, e);
+                                    log::info!("UDP packet processing panicked for {}: {:?}", addr, e);
                                 }
                             });
                         }
                         Err(e) => {
-                            println!("Error receiving from socket: {:?}", e);
+                            log::info!("Error receiving from socket: {:?}", e);
                         }
                     }
                 }
@@ -83,7 +83,7 @@ impl UDPServer {
                 result = self.senders.1.recv() => {
                     if let Some(packet) = result {
                         if let Err(e) = self.socket.send_to(&packet.data, packet.endpoint).await {
-                            println!("UDP: Error sending to {}: {:?}", packet.endpoint, e);
+                            log::info!("UDP: Error sending to {}: {:?}", packet.endpoint, e);
                         }
                     }
                 }

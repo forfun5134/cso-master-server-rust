@@ -176,4 +176,26 @@ impl PacketReader {
         self.offset += length;
         value
     }
+
+    pub fn read_string(&mut self) -> String {
+        let mut string_bytes = Vec::new();
+
+        while self.offset < self.data.len() {
+            let byte = self.data[self.offset];
+            self.offset += 1;
+
+            if byte == 0 {
+                break;
+            }
+
+            string_bytes.push(byte);
+        }
+
+        String::from_utf8_lossy(&string_bytes).to_string()
+    }
+
+    pub fn read_string_len(&mut self, length: usize) -> String {
+        let string_bytes = self.read_bytes(length);
+        String::from_utf8_lossy(&string_bytes).to_string()
+    }
 }

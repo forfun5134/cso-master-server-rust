@@ -53,6 +53,11 @@ impl PacketWriter {
         self.data.extend_from_slice(bytes);
     }
 
+    pub fn write_string(&mut self, value: &str) {
+        self.data.extend_from_slice(value.as_bytes());
+        self.data.push(0); // Null-terminated string
+    }
+
     pub fn into_bytes(self) -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.push(self.signature);

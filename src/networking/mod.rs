@@ -174,3 +174,35 @@ impl Into<u8> for PacketID {
         }
     }
 }
+
+#[derive(Debug, Clone, Copy)]
+pub enum ServerReply {
+    NoReply = -1,
+	LoginSuccess = 0,
+	CreateCharacterSuccess = 1,
+	InvalidName = 3,
+	Playing = 4,
+	NotExist = 5,
+	WrongPassword = 7,
+	InvalidPassword = 8,
+	ServerDown = 9,
+	SysError = 10,
+	InvalidServer = 11,
+	InvalidSlot = 12,
+    IdNotAllowd = 14,
+    NexoncomError = 15,
+    NexoncomPassportError = 16,
+    NexoncomInvalidSession = 17,
+    InvalidUserInfo = 18,
+    TransferErr = 19,
+    IdTooShort = 20,
+    IdTooLong = 21,
+    InvalidChar = 22,
+    IdDigitBeforeChar = 23,
+    IdExceedCharCount = 24,
+    AlreadyExist = 25,
+    IdProhibited = 26,
+    ExceedMaxConnection = 27,
+    NexoncomUnderAge = 28,
+    InvalidClientVersion = 38
+}

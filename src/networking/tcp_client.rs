@@ -1,6 +1,6 @@
-use openssl::nid::Nid;
 use openssl::rand::rand_bytes;
 use openssl::symm::{Cipher, Crypter, Mode};
+use openssl_sys::EVP_CIPHER;
 
 use crate::networking::writer::PacketWriter;
 
@@ -11,6 +11,11 @@ pub enum CipherMethod {
     RC4 = 2,
     RC4_40 = 3,
     Null = 4,
+}
+
+unsafe extern "C" {
+    fn EVP_rc4_40() -> *const EVP_CIPHER;
+    fn EVP_enc_null() -> *const EVP_CIPHER;
 }
 
 pub struct TCPClient {
@@ -90,20 +95,14 @@ impl TCPClient {
     }
 
     fn cipher_for(method: CipherMethod) -> Result<Cipher, Box<dyn std::error::Error + Send + Sync>> {
-        match method {
-            CipherMethod::RC4 => Ok(Cipher::rc4()),
-
-            CipherMethod::RC4_40 => {
-                Cipher::from_nid(Nid::RC4_40)
-                    .ok_or_else(|| "RC4-40 cipher is unavailable".into())
-            }
-
-            CipherMethod::Null => {
-                Err("Null cipher is not an encryption method".into())
-            }
-
-            CipherMethod::CleanUp | CipherMethod::CleanUp2 => {
-                Err("CleanUp is not an encryption method".into())
+        unsafe {
+            match method {
+                CipherMethod::RC4 => Ok(Cipher::from_ptr(openssl_sys::EVP_rc4())),
+                CipherMethod::RC4_40 => Ok(Cipher::from_ptr(EVP_rc4_40())),
+                CipherMethod::Null => Ok(Cipher::from_ptr(EVP_enc_null())),
+                CipherMethod::CleanUp | CipherMethod::CleanUp2 => {
+                    Err("CleanUp is not an encryption method".into())
+                }
             }
         }
     }
@@ -115,9 +114,8 @@ impl TCPClient {
         match method {
             CipherMethod::RC4 => &key[..16],
             CipherMethod::RC4_40 => &key[..5],
-            CipherMethod::Null
-            | CipherMethod::CleanUp
-            | CipherMethod::CleanUp2 => key,
+            CipherMethod::Null => &[],
+            CipherMethod::CleanUp | CipherMethod::CleanUp2 => key,
         }
     }
 
@@ -128,23 +126,21 @@ impl TCPClient {
         rand_bytes(&mut self.decrypt_key)?;
         rand_bytes(&mut self.decrypt_iv)?;
 
-        let cipher = Self::cipher_for(method);
+        let cipher = Self::cipher_for(method)?;
         let key = Self::key_for_method(method, &self.decrypt_key);
 
-        let cipher = match cipher {
-            Ok(c) => c,
-            Err(e) => return Err(e),
+        let iv = match cipher.iv_len() {
+            Some(len) if len > 0 => Some(&self.decrypt_iv[..len]),
+            _ => None,
         };
 
         let mut crypter = Crypter::new(
             cipher,
             Mode::Decrypt,
             key,
-            Some(&self.decrypt_iv),
+            iv,
         )?;
 
-        // EVP_DecryptUpdate() is being used directly by the C++ code,
-        // so padding must not be introduced.
         crypter.pad(false);
 
         self.decrypt_method = method;
@@ -160,19 +156,19 @@ impl TCPClient {
         rand_bytes(&mut self.encrypt_key)?;
         rand_bytes(&mut self.encrypt_iv)?;
 
-        let cipher = Self::cipher_for(method);
+        let cipher = Self::cipher_for(method)?;
         let key = Self::key_for_method(method, &self.encrypt_key);
 
-        let cipher = match cipher {
-            Ok(c) => c,
-            Err(e) => return Err(e),
+        let iv = match cipher.iv_len() {
+            Some(len) if len > 0 => Some(&self.encrypt_iv[..len]),
+            _ => None,
         };
 
         let mut crypter = Crypter::new(
             cipher,
             Mode::Encrypt,
             key,
-            Some(&self.encrypt_iv),
+            iv,
         )?;
 
         crypter.pad(false);
